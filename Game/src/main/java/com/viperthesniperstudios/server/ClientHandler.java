@@ -98,7 +98,7 @@ public class ClientHandler
                 }*/
             }
         }
-    }
+    }//todo CHECK RECONNECT PART WORK
 
     public static final long RECONNECT_GRACE_PERIOD_MS = 60*1000;//60s
 
@@ -242,6 +242,8 @@ public class ClientHandler
 
         barrier.await();
 
+        otherClient.generateNewBoard();
+
         return new SelectBoardAck(SelectBoardAck.Code.SUCCESS);
     }
 
@@ -266,6 +268,13 @@ public class ClientHandler
 
     private RevealCellResponse handleRevealCellRequest(RevealCellRequest revealCellRequest) throws IOException, InterruptedException, BrokenBarrierException
     {
+        if(boardSelectState == BoardSelectState.SELECTING)
+        {
+            return new RevealCellResponse(RevealCellResponse.ReturnCode.ROUND_END,
+                    new RoundEnd(RoundEnd.Type.SELECTING,
+                            new SelectBoardRequest(BOARD_WIDTH,BOARD_HEIGHT, boards)));
+        }
+
         try
         {
             lastRevealedTime = System.nanoTime();
@@ -397,11 +406,16 @@ public class ClientHandler
     BoardSelectState boardSelectState = BoardSelectState.NOT_SELECTING;
     CellByte[][][] boards = null;
 
+    public void generateNewBoard()
+    {
+        minesweeper.setBoard(Minesweeper.createBoardFromSeed(BOARD_WIDTH,BOARD_HEIGHT,BOARD_BOMBS, random.nextLong()));
+    }
+
     private RevealCellResponse getBoardOptionsRequest()
     {
-        minesweeper.setBoard(Minesweeper.createBoardFromSeed(BOARD_WIDTH,BOARD_HEIGHT,BOARD_BOMBS, random.nextLong()));//NEED A NEW BOARD FOR YOUR GAME
+        //minesweeper.setBoard(Minesweeper.createBoardFromSeed(BOARD_WIDTH,BOARD_HEIGHT,BOARD_BOMBS, random.nextLong()));//NEED A NEW BOARD FOR YOUR GAME
 
-        CellByte[][][] boards = new CellByte[][][]
+        boards = new CellByte[][][]
                 {
                         Minesweeper.createBoardFromSeed(BOARD_WIDTH,BOARD_HEIGHT,BOARD_BOMBS, random.nextLong()),
                         Minesweeper.createBoardFromSeed(BOARD_WIDTH,BOARD_HEIGHT,BOARD_BOMBS, random.nextLong()),
