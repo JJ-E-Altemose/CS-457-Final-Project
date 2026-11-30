@@ -21,13 +21,18 @@ import com.viperthesniperstudios.protocol.Unacceptable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.NetworkInterface;
+import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.util.Arrays;
 import java.util.Random;
 import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+
+import static com.viperthesniperstudios.protocol.TypeID.SELECT_BOARD_RESPONSE;
 
 public class ClientHandler
 {
@@ -62,24 +67,7 @@ public class ClientHandler
         this.minesweeper = new Minesweeper(BOARD_WIDTH,BOARD_HEIGHT,BOARD_BOMBS,random.nextLong());
     }
 
-    private <T extends Message> T getMessageOfType(TypeID typeID) throws IOException
-    {
-        Message message = MessageFactory.getMessage(inputStream);
-
-        if(message.header.typeID != typeID)
-        {
-            new Unacceptable().writeFullMessageToStream(outputStream);
-        }
-
-        Class<T> clazz = Arrays.stream(TypeID.values())
-                .filter(e -> e == typeID)
-                .findFirst().get()
-                .getMessageClass();
-
-        return clazz.cast(message);
-    }
-
-    public void handle(Socket socket, ClientHandler otherClient) throws IOException, InterruptedException, BrokenBarrierException
+    public void handle(Socket socket, ClientHandler otherClient, ServerSocket reconnect) throws IOException, InterruptedException, BrokenBarrierException
     {
         this.socket = socket;
         this.inputStream = socket.getInputStream();
@@ -96,7 +84,8 @@ public class ClientHandler
             }
             catch (IOException e)
             {
-                isAlive = false;
+                tryReconnect(socket, reconnect);
+                /*isAlive = false;
 
                 try
                 {
@@ -106,9 +95,62 @@ public class ClientHandler
                 catch (TimeoutException ignored)
                 {
                     //tell other thread it may go as it pleases
-                }
+                }*/
             }
         }
+    }
+
+    public static final long RECONNECT_GRACE_PERIOD_MS = 60*1000;//60s
+
+    private void tryReconnect(Socket socket, ServerSocket serverSocket) throws IOException, BrokenBarrierException, InterruptedException
+    {
+        Socket reconnectedSocket = getReconnectedSocket(socket, serverSocket);
+
+        if(reconnectedSocket == null)
+        {
+            isAlive = false;
+
+            try
+            {
+                //*koolaid mans through your wall*
+                barrier.await(0, TimeUnit.NANOSECONDS);
+            }
+            catch (TimeoutException ignored)
+            {
+                //tell other thread it may go as it pleases
+            }
+            throw new IOException("CLIENT NOT RECONNECT IN ACCEPTABLE TIME");//todo is propper?
+        }
+
+
+        this.socket = reconnectedSocket;
+        this.inputStream = this.socket.getInputStream();
+        this.outputStream = this.socket.getOutputStream();
+    }
+
+    private Socket getReconnectedSocket(Socket old, ServerSocket serverSocket) throws IOException
+    {
+        long start = System.currentTimeMillis();
+
+        Socket newConnection;
+        String oldIP = old.getInetAddress().getHostAddress();
+
+        while ((System.currentTimeMillis() - start) < RECONNECT_GRACE_PERIOD_MS)
+        {//todo potential little extra wait but ehhh
+            long deltaTime = System.currentTimeMillis() - start;
+            long timeout = RECONNECT_GRACE_PERIOD_MS - deltaTime;
+
+            serverSocket.setSoTimeout((int) timeout);
+            newConnection = serverSocket.accept();
+            String newIP = newConnection.getInetAddress().getHostAddress();
+
+            if(newIP.equals(oldIP))
+            {
+                return newConnection;
+            }
+        }
+
+        return null;
     }
 
     private Message readMessage() throws IOException
@@ -118,23 +160,26 @@ public class ClientHandler
 
     private void handleMessage(Message message) throws IOException, InterruptedException, BrokenBarrierException
     {
+        Message response;
+
         switch (message.header.typeID)
         {
             case REVEAL_CELL_REQUEST ->
             {
-                callHandler(
+                response = callHandler(
                         this::handleRevealCellRequest,
                         RevealCellRequest.class,
                         message);
             }
             case SELECT_BOARD_RESPONSE ->
             {
-                new SelectBoardAck(SelectBoardAck.Code.NOT_YOUR_TURN)
-                        .writeFullMessageToStream(outputStream);
+                response = callHandler(this::selectBoardResponseHandler,
+                        SelectBoardResponse.class,
+                        message);
             }
             case FLAG_CELL_REQUEST ->
             {
-                callHandler(
+                response = callHandler(
                         this::handleFlagCellRequest,
                         FlagCellRequest.class,
                         message);
@@ -147,23 +192,31 @@ public class ClientHandler
             }
             default ->
             {
-                new Unacceptable()
-                        .writeFullMessageToStream(outputStream);
+                response = new Unacceptable();
             }
         }
+
+        response.writeFullMessageToStream(outputStream);
     }
 
     @FunctionalInterface
     public interface Handler <T>
     {
-        void handle(T message) throws IOException, InterruptedException, BrokenBarrierException;
+        /**
+         * @param message
+         * @return Response
+         * @throws IOException
+         * @throws InterruptedException
+         * @throws BrokenBarrierException
+         */
+        Message handle(T message) throws IOException, InterruptedException, BrokenBarrierException;
     }
 
-    private <T extends Message> void callHandler(Handler<T> handler, Class<T> clazz, Message message) throws IOException, InterruptedException, BrokenBarrierException
+    private <T extends Message> Message callHandler(Handler<T> handler, Class<T> clazz, Message message) throws IOException, InterruptedException, BrokenBarrierException
     {
         if(clazz.isInstance(message))
         {
-            handler.handle(clazz.cast(message));
+            return handler.handle(clazz.cast(message));
         }
         else
         {
@@ -171,7 +224,28 @@ public class ClientHandler
         }
     }
 
-    private void handleFlagCellRequest(FlagCellRequest request) throws IOException
+    private SelectBoardAck selectBoardResponseHandler(SelectBoardResponse selectBoardResponse) throws BrokenBarrierException, InterruptedException
+    {
+        if(boardSelectState == BoardSelectState.NOT_SELECTING)
+        {
+            return new SelectBoardAck(SelectBoardAck.Code.NOT_YOUR_TURN);
+        }
+
+        if(selectBoardResponse.boardIndex >= boards.length || selectBoardResponse.boardIndex < 0)
+        {
+            return new SelectBoardAck(SelectBoardAck.Code.INVALID_BOARD_NUMBER);
+        }
+
+        otherClient.minesweeper.setBoard(boards[selectBoardResponse.boardIndex]);
+
+        boardSelectState = BoardSelectState.NOT_SELECTING;
+
+        barrier.await();
+
+        return new SelectBoardAck(SelectBoardAck.Code.SUCCESS);
+    }
+
+    private FlagCellResponse handleFlagCellRequest(FlagCellRequest request) throws IOException
     {
         try
         {
@@ -185,14 +259,12 @@ public class ClientHandler
         }
         catch (IndexOutOfBoundsException e)
         {
-            new FlagCellResponse(FlagCellResponse.Code.INVALID)
-                    .writeFullMessageToStream(outputStream);
+            return new FlagCellResponse(FlagCellResponse.Code.INVALID);
         }
-        new FlagCellResponse(FlagCellResponse.Code.SUCCESS)
-                .writeFullMessageToStream(outputStream);
+        return new FlagCellResponse(FlagCellResponse.Code.SUCCESS);
     }
 
-    private void handleRevealCellRequest(RevealCellRequest revealCellRequest) throws IOException, InterruptedException, BrokenBarrierException
+    private RevealCellResponse handleRevealCellRequest(RevealCellRequest revealCellRequest) throws IOException, InterruptedException, BrokenBarrierException
     {
         try
         {
@@ -200,42 +272,28 @@ public class ClientHandler
 
             if(!minesweeper.getBoard()[revealCellRequest.x][revealCellRequest.y].isHidden())
             {
-                new RevealCellResponse(RevealCellResponse.ReturnCode.ALREADY_REVEALED_ERROR,
+                return new RevealCellResponse(RevealCellResponse.ReturnCode.ALREADY_REVEALED_ERROR,
                         new GameState(
                                 minesweeper.getWidth(),
                                 minesweeper.getHeight(),
                                 minesweeper.getBoard(),
-                                otherClient.minesweeper.getBoard())).writeFullMessageToStream(outputStream);
-                return;
+                                otherClient.minesweeper.getBoard()));
             }
 
             minesweeper.revealCell(revealCellRequest.x, revealCellRequest.y);
         }
         catch (IndexOutOfBoundsException e)
         {
-            new RevealCellResponse(RevealCellResponse.ReturnCode.INVALID_CELL_ERROR,
-                    null).writeFullMessageToStream(outputStream);
-            return;
+            return new RevealCellResponse(RevealCellResponse.ReturnCode.INVALID_CELL_ERROR,
+                    null);
         }
         catch (GameWin e)
         {
-            handleRoundWin();
-            return;
+            return handleRoundWin();
         }
         catch (GameLoss e)
         {
             this.isAlive = false;
-
-            if(otherClient.isAlive == false)
-            {
-                new RevealCellResponse(RevealCellResponse.ReturnCode.GAME_END,
-                        new GameEnd(GameEnd.Type.WIN)).writeFullMessageToStream(outputStream);
-            }
-            else
-            {
-                new RevealCellResponse(RevealCellResponse.ReturnCode.GAME_END,
-                        new GameEnd(GameEnd.Type.LOSS)).writeFullMessageToStream(outputStream);
-            }
 
             try
             {
@@ -245,20 +303,29 @@ public class ClientHandler
             catch (TimeoutException ignored)
             {
                 //tell other thread it may go as it pleases
+            }//TODO CHECK ORDER OF THIS COOLAID MANING PREVIOUS AFTER RESPONSE
+
+            if(otherClient.isAlive == false)
+            {
+                return new RevealCellResponse(RevealCellResponse.ReturnCode.GAME_END,
+                        new GameEnd(GameEnd.Type.WIN));
             }
-            return;
+            else
+            {
+                return new RevealCellResponse(RevealCellResponse.ReturnCode.GAME_END,
+                        new GameEnd(GameEnd.Type.LOSS));
+            }
         }
 
-        new RevealCellResponse(RevealCellResponse.ReturnCode.GAME_STATE_RETURN,
+        return new RevealCellResponse(RevealCellResponse.ReturnCode.GAME_STATE_RETURN,
                     new GameState(
                             minesweeper.getWidth(),
                             minesweeper.getHeight(),
                             minesweeper.getBoard(),
-                            otherClient.minesweeper.getBoard()))
-                    .writeFullMessageToStream(outputStream);//todo ACTUALLY RETURN OTHER BOARD
+                            otherClient.minesweeper.getBoard()));//todo ACTUALLY RETURN OTHER BOARD
     }
 
-    private void handleRoundWin() throws IOException, InterruptedException, BrokenBarrierException
+    private RevealCellResponse handleRoundWin() throws IOException, InterruptedException, BrokenBarrierException
     {
         lastRoundTime = System.nanoTime() - roundStartTime;
         totalRoundTime += lastRoundTime;
@@ -270,10 +337,8 @@ public class ClientHandler
         }
         catch (BrokenBarrierException e)
         {
-            new RevealCellResponse(RevealCellResponse.ReturnCode.GAME_END,
-                    new GameEnd(GameEnd.Type.WIN))
-                    .writeFullMessageToStream(outputStream);
-            return;
+            return new RevealCellResponse(RevealCellResponse.ReturnCode.GAME_END,
+                    new GameEnd(GameEnd.Type.WIN));
         }
 
 
@@ -281,91 +346,70 @@ public class ClientHandler
         {
             if(otherClient.lastRoundTime < lastRoundTime)
             {
-                handelBoardSelect();
+                boardSelectState = BoardSelectState.SELECTING;
+                return getBoardOptionsRequest();//handelBoardSelect();
             }
             else if(otherClient.lastRoundTime == lastRoundTime &&
                     System.identityHashCode(this) > System.identityHashCode(otherClient))
             {//Object hashcode gaunted to be different, so who ever has the higher hashcode gets to select
-                handelBoardSelect();
+                boardSelectState = BoardSelectState.SELECTING;
+                return getBoardOptionsRequest();//handelBoardSelect();
             }
             else
             {
-                new RevealCellResponse(RevealCellResponse.ReturnCode.ROUND_END,
-                        new RoundEnd(RoundEnd.Type.WAITING, null))
-                        .writeFullMessageToStream(outputStream);
+                barrier.await();
+                return new RevealCellResponse(RevealCellResponse.ReturnCode.ROUND_END,
+                        new RoundEnd(RoundEnd.Type.WAITING, null));
             }
         }
         else
         {
-            decideWinner();
+            barrier.await();
+            return decideWinner();
         }
-
-        barrier.await();
     }
 
-    private void decideWinner() throws IOException
+    private RevealCellResponse decideWinner()
     {
         if(otherClient.totalRoundTime < totalRoundTime)
         {
-            new RevealCellResponse(RevealCellResponse.ReturnCode.GAME_END,
-                    new GameEnd(GameEnd.Type.LOSS))
-                    .writeFullMessageToStream(outputStream);
+            return new RevealCellResponse(RevealCellResponse.ReturnCode.GAME_END,
+                    new GameEnd(GameEnd.Type.LOSS));
         }
         else if (otherClient.totalRoundTime == totalRoundTime)
         {//TODO EXPAND CASE
-            new RevealCellResponse(RevealCellResponse.ReturnCode.GAME_END,
-                    new GameEnd(GameEnd.Type.DRAW))
-                    .writeFullMessageToStream(outputStream);
+            return new RevealCellResponse(RevealCellResponse.ReturnCode.GAME_END,
+                    new GameEnd(GameEnd.Type.DRAW));
         }
         else
         {
-            new RevealCellResponse(RevealCellResponse.ReturnCode.GAME_END,
-                    new GameEnd(GameEnd.Type.WIN))
-                    .writeFullMessageToStream(outputStream);
+            return new RevealCellResponse(RevealCellResponse.ReturnCode.GAME_END,
+                    new GameEnd(GameEnd.Type.WIN));
         }
     }
 
-    private void handelBoardSelect() throws IOException
+    enum BoardSelectState
+    {
+        NOT_SELECTING,
+        SELECTING
+    }
+
+    BoardSelectState boardSelectState = BoardSelectState.NOT_SELECTING;
+    CellByte[][][] boards = null;
+
+    private RevealCellResponse getBoardOptionsRequest()
     {
         minesweeper.setBoard(Minesweeper.createBoardFromSeed(BOARD_WIDTH,BOARD_HEIGHT,BOARD_BOMBS, random.nextLong()));//NEED A NEW BOARD FOR YOUR GAME
 
         CellByte[][][] boards = new CellByte[][][]
                 {
-                    Minesweeper.createBoardFromSeed(BOARD_WIDTH,BOARD_HEIGHT,BOARD_BOMBS, random.nextLong()),
-                    Minesweeper.createBoardFromSeed(BOARD_WIDTH,BOARD_HEIGHT,BOARD_BOMBS, random.nextLong()),
-                    Minesweeper.createBoardFromSeed(BOARD_WIDTH,BOARD_HEIGHT,BOARD_BOMBS, random.nextLong())
+                        Minesweeper.createBoardFromSeed(BOARD_WIDTH,BOARD_HEIGHT,BOARD_BOMBS, random.nextLong()),
+                        Minesweeper.createBoardFromSeed(BOARD_WIDTH,BOARD_HEIGHT,BOARD_BOMBS, random.nextLong()),
+                        Minesweeper.createBoardFromSeed(BOARD_WIDTH,BOARD_HEIGHT,BOARD_BOMBS, random.nextLong())
                 };
 
-        SelectBoardRequest selectBoardRequest =
-                new SelectBoardRequest(BOARD_WIDTH,BOARD_HEIGHT, boards);
-//tripled nested :0
-        new RevealCellResponse(RevealCellResponse.ReturnCode.ROUND_END,
-                new RoundEnd(RoundEnd.Type.SELECTING, selectBoardRequest))
-                .writeFullMessageToStream(outputStream);
-
-        Message response = MessageFactory.getMessage(inputStream);
-
-        if(response.header.typeID != TypeID.SELECT_BOARD_RESPONSE)
-        {
-            new Unacceptable().writeFullMessageToStream(outputStream);
-        }
-
-        if(response instanceof SelectBoardResponse selectBoardResponse)
-        {
-            if(selectBoardResponse.boardIndex >= boards.length || selectBoardResponse.boardIndex < 0)
-            {
-                new SelectBoardAck(SelectBoardAck.Code.INVALID_BOARD_NUMBER)
-                        .writeFullMessageToStream(outputStream);
-            }
-
-            otherClient.minesweeper.setBoard(boards[selectBoardResponse.boardIndex]);
-        }
-        else
-        {
-            throw new RuntimeException("Illegal type");
-        }
-
-        new SelectBoardAck(SelectBoardAck.Code.SUCCESS)
-                .writeFullMessageToStream(outputStream);
+        return new RevealCellResponse(RevealCellResponse.ReturnCode.ROUND_END,
+                new RoundEnd(RoundEnd.Type.SELECTING,
+                        new SelectBoardRequest(BOARD_WIDTH,BOARD_HEIGHT, boards)));
     }
 }

@@ -26,20 +26,22 @@ public class Server
         ClientHandler client1Handler = new ClientHandler(barrier, random);
         ClientHandler client2Handler = new ClientHandler(barrier, random);
 
-        new ClientHandlerThread(client1, client1Handler, client2Handler)
+        new ClientHandlerThread(serverSocket, client1, client1Handler, client2Handler)
                 .start();
-        new ClientHandlerThread(client2, client2Handler, client1Handler)
+        new ClientHandlerThread(serverSocket, client2, client2Handler, client1Handler)
                 .start();
     }
 
     static class ClientHandlerThread extends Thread
     {
+        final ServerSocket serverSocket;
         final Socket client;
         final ClientHandler clientHandler;
         final ClientHandler otherClientHandler;
 
-        ClientHandlerThread(Socket client, ClientHandler clientHandler, ClientHandler otherClientHandler)
+        ClientHandlerThread(ServerSocket serverSocket, Socket client, ClientHandler clientHandler, ClientHandler otherClientHandler)
         {
+            this.serverSocket = serverSocket;
             this.client = client;
             this.clientHandler = clientHandler;
             this.otherClientHandler = otherClientHandler;
@@ -50,7 +52,7 @@ public class Server
         {
             try
             {
-                clientHandler.handle(client, otherClientHandler);
+                clientHandler.handle(client, otherClientHandler, serverSocket);
             } catch (IOException | InterruptedException | BrokenBarrierException e)
             {
                 throw new RuntimeException(e);
