@@ -313,6 +313,10 @@ public class ClientHandler
             {
                 //tell other thread it may go as it pleases
             }//TODO CHECK ORDER OF THIS COOLAID MANING PREVIOUS AFTER RESPONSE
+            catch (BrokenBarrierException broken)
+            {
+                //todo what here
+            }
 
             if(otherClient.isAlive == false)
             {
