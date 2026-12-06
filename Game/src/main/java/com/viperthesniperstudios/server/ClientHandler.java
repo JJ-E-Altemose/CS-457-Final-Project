@@ -242,7 +242,7 @@ public class ClientHandler
 
         barrier.await();
 
-        otherClient.generateNewBoard();
+        generateNewBoard();
 
         return new SelectBoardAck(SelectBoardAck.Code.SUCCESS);
     }
