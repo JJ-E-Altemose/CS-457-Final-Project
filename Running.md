@@ -18,3 +18,8 @@ long due to the output of the code. Also one board will be all hidden just do to
 starting later than the other, this is ok behavior its ment to show the state of the other client, 
 which at that time is all hidden, you can force a update by revealing a cell already revealed if you
 wish to update it.
+
+apk add gcompat
+stty -icanon
+wget https://github.com/JJ-E-Altemose/CS-457-Final-Project/raw/refs/heads/main/Built/Linux/CompetitveMinesweeperClient
+chmod +x CompetitveMinesweeperClient
