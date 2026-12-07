@@ -84,6 +84,7 @@ public class ClientHandler
             }
             catch (IOException e)
             {
+                System.out.println("Client Disconnected attempting reconnect");
                 tryReconnect(socket, reconnect);
                 /*isAlive = false;
 
@@ -121,6 +122,8 @@ public class ClientHandler
             }
             throw new IOException("CLIENT NOT RECONNECT IN ACCEPTABLE TIME");//todo is propper?
         }
+
+        System.out.println("Client Reconnected");
 
 
         this.socket = reconnectedSocket;
