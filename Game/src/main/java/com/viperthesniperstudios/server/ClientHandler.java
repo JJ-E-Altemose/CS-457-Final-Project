@@ -15,24 +15,18 @@ import com.viperthesniperstudios.protocol.RoundEnd;
 import com.viperthesniperstudios.protocol.SelectBoardAck;
 import com.viperthesniperstudios.protocol.SelectBoardRequest;
 import com.viperthesniperstudios.protocol.SelectBoardResponse;
-import com.viperthesniperstudios.protocol.TypeID;
 import com.viperthesniperstudios.protocol.Unacceptable;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.SocketException;
-import java.util.Arrays;
 import java.util.Random;
 import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-
-import static com.viperthesniperstudios.protocol.TypeID.SELECT_BOARD_RESPONSE;
 
 public class ClientHandler
 {
@@ -73,7 +67,7 @@ public class ClientHandler
         this.inputStream = socket.getInputStream();
         this.outputStream = socket.getOutputStream();
         this.otherClient = otherClient;
-
+    boolean temp = false;
         roundStartTime = System.nanoTime();
 
         while (true)
@@ -81,6 +75,11 @@ public class ClientHandler
             try
             {
                 handleMessage(readMessage());
+
+                if(temp)
+                {
+                    socket.close();
+                }
             }
             catch (IOException e)
             {
