@@ -82,7 +82,7 @@ public class Minesweeper implements IMinesweeper
 
     private <T extends Message> T getMessageOfType(TypeID typeID) throws IOException
     {
-        Message message = MessageFactory.getMessage(inputStream);
+        Message message =  tryGetMessage();
 
         if(message.header.typeID != typeID)
         {
@@ -135,7 +135,7 @@ public class Minesweeper implements IMinesweeper
 
             new RevealCellRequest((short) x, (short) y).writeFullMessageToStream(outputStream);
 
-            Message response = MessageFactory.getMessage(inputStream);
+            Message response =  tryGetMessage();
 
             isCanceled.set(true);
 
@@ -267,7 +267,7 @@ public class Minesweeper implements IMinesweeper
         {
             new SelectBoardResponse(selected).writeFullMessageToStream(outputStream);
 
-            Message message = MessageFactory.getMessage(inputStream);
+            Message message =  tryGetMessage();
 
             if(message instanceof SelectBoardAck ack)
             {
@@ -281,6 +281,25 @@ public class Minesweeper implements IMinesweeper
                 throw new RuntimeException("INVALID MESSAGE TYPE");
             }
         }
+    }
+
+    private Message tryGetMessage() throws IOException
+    {
+        while (true)
+        {
+            Message message = MessageFactory.getMessage(inputStream);
+
+            if(message.header.typeID == TypeID.OTHER_CLIENT_DISCONNECTED)
+            {
+                System.out.println("Other client disconnected");
+            }
+            else
+            {
+                return message;
+            }
+        }
+
+
     }
 
     public String boardToRevealedString(CellByte[][] board)

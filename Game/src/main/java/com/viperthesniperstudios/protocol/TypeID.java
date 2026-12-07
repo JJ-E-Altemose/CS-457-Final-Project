@@ -14,6 +14,7 @@ public enum TypeID
     SELECT_BOARD_ACK(9, new SelectBoardAck(MessageHeader.NO_HEADER)),
     FLAG_CELL_REQUEST(10, new FlagCellRequest(MessageHeader.NO_HEADER)),
     FLAG_CELL_RESPONSE(11, new FlagCellResponse(MessageHeader.NO_HEADER)),
+    OTHER_CLIENT_DISCONNECTED(12, new OtherClientDisconnected(MessageHeader.NO_HEADER)),
     UNACCEPTABLE(0xFFFFFFFF, new Unacceptable(MessageHeader.NO_HEADER))
     ;
 

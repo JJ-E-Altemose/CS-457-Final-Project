@@ -9,6 +9,7 @@ import com.viperthesniperstudios.protocol.GameEnd;
 import com.viperthesniperstudios.protocol.GameState;
 import com.viperthesniperstudios.protocol.Message;
 import com.viperthesniperstudios.protocol.MessageFactory;
+import com.viperthesniperstudios.protocol.OtherClientDisconnected;
 import com.viperthesniperstudios.protocol.RevealCellRequest;
 import com.viperthesniperstudios.protocol.RevealCellResponse;
 import com.viperthesniperstudios.protocol.RoundEnd;
@@ -61,13 +62,14 @@ public class ClientHandler
         this.minesweeper = new Minesweeper(BOARD_WIDTH,BOARD_HEIGHT,BOARD_BOMBS,random.nextLong());
     }
 
+    public boolean otherDissconnected = false;
+
     public void handle(Socket socket, ClientHandler otherClient, ServerSocket reconnect) throws IOException, InterruptedException, BrokenBarrierException
     {
         this.socket = socket;
         this.inputStream = socket.getInputStream();
         this.outputStream = socket.getOutputStream();
         this.otherClient = otherClient;
-    boolean temp = false;
         roundStartTime = System.nanoTime();
 
         while (true)
@@ -75,14 +77,10 @@ public class ClientHandler
             try
             {
                 handleMessage(readMessage());
-
-                if(temp)
-                {
-                    socket.close();
-                }
             }
             catch (IOException e)
             {
+                otherClient.otherDissconnected = true;
                 System.out.println("Client Disconnected attempting reconnect");
                 tryReconnect(socket, reconnect);
                 /*isAlive = false;
@@ -196,6 +194,12 @@ public class ClientHandler
             {
                 response = new Unacceptable();
             }
+        }
+
+        if(otherDissconnected == true)
+        {
+            new OtherClientDisconnected().writeFullMessageToStream(outputStream);
+            otherDissconnected = false;
         }
 
         response.writeFullMessageToStream(outputStream);
